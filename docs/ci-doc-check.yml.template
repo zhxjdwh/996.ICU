@@ -1,0 +1,93 @@
+name: DocKeeper - Documentation Check
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+jobs:
+  doc-check:
+    name: Validate Documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check documentation files exist
+        run: |
+          missing=0
+          for doc in docs/REQUIREMENTS.md docs/DESIGN.md docs/IMPLEMENTATION.md; do
+            if [ ! -f "$doc" ]; then
+              echo "::error::Missing required documentation file: $doc"
+              missing=1
+            fi
+          done
+          if [ $missing -eq 1 ]; then
+            exit 1
+          fi
+          echo "All required documentation files exist."
+
+      - name: Validate documentation is not empty templates
+        run: |
+          warnings=0
+          for doc in docs/REQUIREMENTS.md docs/DESIGN.md docs/IMPLEMENTATION.md; do
+            # Check file has meaningful content (more than just template)
+            content_lines=$(grep -v '^\s*$' "$doc" | grep -v '^\s*#' | grep -v '^\s*<!--' | grep -v '^\s*-->' | grep -v '^\s*|' | grep -v '^\s*-\s*$' | wc -l)
+            if [ "$content_lines" -lt 5 ]; then
+              echo "::warning::$doc appears to be mostly template content. Please fill in project-specific details."
+              warnings=1
+            fi
+          done
+          echo "Documentation content check complete."
+
+      - name: Check docs updated with code changes
+        if: github.event_name == 'pull_request'
+        run: |
+          # Get list of changed files in this PR
+          changed_files=$(git diff --name-only origin/${{ github.base_ref }}...HEAD 2>/dev/null || echo "")
+          
+          if [ -z "$changed_files" ]; then
+            echo "No changed files detected, skipping check."
+            exit 0
+          fi
+          
+          # Check if source code files were changed (exclude docs, config, etc.)
+          code_changed=0
+          for file in $changed_files; do
+            case "$file" in
+              docs/*|*.md|.github/*|.opencode/*|.roo/*|dockeeper.sh|.gitignore)
+                continue
+                ;;
+              *)
+                code_changed=1
+                break
+                ;;
+            esac
+          done
+          
+          if [ $code_changed -eq 1 ]; then
+            # Check if any doc was also changed
+            docs_changed=0
+            for file in $changed_files; do
+              case "$file" in
+                docs/REQUIREMENTS.md|docs/DESIGN.md|docs/IMPLEMENTATION.md)
+                  docs_changed=1
+                  break
+                  ;;
+              esac
+            done
+            
+            if [ $docs_changed -eq 0 ]; then
+              echo "::warning::Code files were changed but no documentation was updated. Please review if docs/REQUIREMENTS.md, docs/DESIGN.md, or docs/IMPLEMENTATION.md need updates."
+            else
+              echo "Documentation was updated alongside code changes."
+            fi
+          else
+            echo "No source code changes detected, docs update not required."
+          fi
+
+      - name: Validate documentation structure
+        run: |
+          bash dockeeper.sh check || true
